@@ -20,7 +20,7 @@
 
 Name:          mutter
 Version:       51.1
-Release:       34%{?dist}.aurora
+Release:       35%{?dist}.aurora
 Summary:       Window and compositing manager based on Clutter
 
 # Automatically converted from old format: GPLv2+ - review is highly recommended.
@@ -113,6 +113,9 @@ Patch65:       0065-onscreen-native-Keep-VRR-on-and-hold-external-desktops-at-th
 
 # Reschedule deferred hardware cursor updates after an in-flight page flip completes.
 Patch66:       0066-kms-impl-device-Reschedule-deferred-cursor-updates-after-page-flip.patch
+
+# Follow org.gnome.desktop.interface color-scheme in Wayland server-side decorations.
+Patch67:       0067-compositor-Follow-color-scheme-in-Wayland-server-sid.patch
 
 BuildRequires: cvt
 BuildRequires: desktop-file-utils
@@ -359,6 +362,10 @@ xvfb-run -a meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs --nu
 %{_libexecdir}/mutter-devkit
 
 %changelog
+* Sun Dec 20 2026 Cameron VanNatta <33290963+Noremacam@users.noreply.github.com> - 51.1-35.aurora
+- Follow org.gnome.desktop.interface color-scheme in MetaWindowDecoration
+  so Wayland server-side titlebars switch live between light and dark mode.
+
 * Fri Dec 18 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.1-34.aurora
 - Reschedule deferred hardware cursor updates when an in-flight page flip
   completes instead of stranding them until the next pointer event.
