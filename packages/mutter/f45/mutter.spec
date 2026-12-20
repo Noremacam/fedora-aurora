@@ -20,7 +20,7 @@
 
 Name:          mutter
 Version:       51.1
-Release:       35%{?dist}.aurora
+Release:       38%{?dist}.aurora
 Summary:       Window and compositing manager based on Clutter
 
 # Automatically converted from old format: GPLv2+ - review is highly recommended.
@@ -116,6 +116,15 @@ Patch66:       0066-kms-impl-device-Reschedule-deferred-cursor-updates-after-pag
 
 # Follow org.gnome.desktop.interface color-scheme in Wayland server-side decorations.
 Patch67:       0067-compositor-Follow-color-scheme-in-Wayland-server-sid.patch
+
+# Round top corners of floating Wayland server-side decoration titlebars.
+Patch68:       0068-compositor-Round-top-corners-of-floating-Wayland-SSD.patch
+
+# Add drop shadows to floating Wayland server-side decorated windows.
+Patch69:       0069-compositor-Add-drop-shadows-to-floating-Wayland-SSD-.patch
+
+# Match dark SSD outer border pixel to libadwaita.
+Patch70:       0070-compositor-Match-dark-SSD-outer-border-pixel-to-liba.patch
 
 BuildRequires: cvt
 BuildRequires: desktop-file-utils
@@ -362,6 +371,19 @@ xvfb-run -a meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs --nu
 %{_libexecdir}/mutter-devkit
 
 %changelog
+* Sun Dec 20 2026 Cameron VanNatta <33290963+Noremacam@users.noreply.github.com> - 51.1-38.aurora
+- Match dark SSD outer border pixel to libadwaita (rgba(0,0,0,0.27)
+  instead of rgba(255,255,255,0.14)).
+
+* Sun Dec 20 2026 Cameron VanNatta <33290963+Noremacam@users.noreply.github.com> - 51.1-37.aurora
+- Add libadwaita-style 9-slice drop shadows to floating Wayland SSD
+  windows (ambient + contact shadow, lighter in backdrop/light mode).
+
+* Sun Dec 20 2026 Cameron VanNatta <33290963+Noremacam@users.noreply.github.com> - 51.1-36.aurora
+- Round top corners of floating Wayland SSD titlebars (12 px radius,
+  4x4 supersampled corner textures) while keeping maximized and tiled
+  windows square.
+
 * Sun Dec 20 2026 Cameron VanNatta <33290963+Noremacam@users.noreply.github.com> - 51.1-35.aurora
 - Follow org.gnome.desktop.interface color-scheme in MetaWindowDecoration
   so Wayland server-side titlebars switch live between light and dark mode.
