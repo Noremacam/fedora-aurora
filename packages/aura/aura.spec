@@ -1,7 +1,9 @@
 %global debug_package %{nil}
 %global commit 11f47bfdc777da4dbbc44524ffe83883099c4c5e
-# Distinguish the downstream Stage 2 from the unmodified release.
-%global release_tag v1.0.0b23-dirty
+# Stage 2 is b23 plus Patch0. aura commit b63959a9fb6a (branch pkg/1.0.0b23-j614s-isp)
+# is that exact tree, so use the label aura's version.sh gives it. Installed
+# update-aura versions can order it; they cannot order a +suffix.
+%global release_tag v1.0.0b23-1-gb63959a9
 # Isolate the Stage 1 build and its tools even when the release pins match.
 %global stage1_commit 11f47bfdc777da4dbbc44524ffe83883099c4c5e
 # 1 once the pinned source has no monitor (aura#77); %%prep checks it. Such an aura
@@ -10,7 +12,7 @@
 %global monitor_free 1
 Name: aura
 Version: 1.0.0~b23
-Release: 2%{?dist}
+Release: 4%{?dist}
 Summary: Aurora bootloader for Apple Silicon
 License: MIT AND GPL-2.0-only
 URL: https://github.com/aurora-silicon/aura
@@ -28,7 +30,11 @@ Provides: m1n1 = 1.6.1
 Conflicts: m1n1
 # A Mach-O Mac needs the update-aura that leaves boot.bin alone.
 Requires: update-aura >= 20261107
-Requires: aurora-stage2-ctxr-slot uboot-aurora
+Requires: aurora-stage2-ctxr-slot
+# 2026.07-33 is the first build of e03891d1. A U-Boot from before the MTP live
+# handoff leaves the J516s without its built-in keyboard and trackpad.
+# UBOOT_MINIMUMS in update-aura's bootchain.py is the same minimum.
+Requires: uboot-aurora >= 2026.07-33
 %if %{monitor_free}
 Requires: aurora-ctxr-execmem
 %endif
@@ -111,6 +117,14 @@ install -Dm644 ../stage1-src/tools/recovery/enroll-stage1.sh %{buildroot}%{_data
 %{_datadir}/aura/
 
 %changelog
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~b23-4
+- Label Stage 2 1.0.0b23-1-gb63959a9 instead of 1.0.0b23-dirty. It is b23 plus
+  the J614s camera patch (#948); the code is unchanged.
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~b23-3
+- Require uboot-aurora >= 2026.07-33 (e03891d1), so a partial upgrade cannot pair
+  this aura with a U-Boot from before the MTP live handoff.
+
 * Sat Dec 19 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 1.0.0~b23-2
 - Enable the validated J614s ISP handoff on the 27.2 stub in Stage 2 (#895).
 

@@ -132,6 +132,48 @@ class SpecTests(unittest.TestCase):
         for spec in (d / 'aurora-release.spec', d / 'f45' / 'aurora-release.spec'):
             with self.subTest(spec=str(spec.relative_to(ROOT))):
                 self.assertRegex(spec.read_text(), r'(?m)^Conflicts: fedora-asahi-remix-release-identity$')
+    def test_fedora44_tells_each_user_once_to_upgrade(self):
+        d = ROOT / 'packages' / 'aurora-release'
+        self.assertIn('fedora45-notice', (d / 'aurora-release.spec').read_text())
+        self.assertNotIn('fedora45-notice', (d / 'f45' / 'aurora-release.spec').read_text())
+        guide = (ROOT / 'docs/upgrade-fedora45.md').read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            stub = tmp / 'bin'
+            stub.mkdir()
+
+            def command(name, body):
+                (stub / name).write_text('#!/bin/sh\n' + body)
+                (stub / name).chmod(0o755)
+
+            def notice(mode, home):
+                return subprocess.run(['sh', str(d / 'fedora45-notice'), mode], check=True, text=True, capture_output=True,
+                                      env={'HOME': str(tmp / home), 'PATH': f'{stub}:/usr/bin:/bin',
+                                           'AURORA_NOTICE_RETRY_SECONDS': '0'}).stdout
+
+            text = notice('terminal', 'terminal')
+            commands = [line.strip() for line in text.splitlines() if line.startswith('  sudo ')]
+            self.assertEqual(len(commands), 3)
+            for line in commands:
+                self.assertIn(line + '\n', guide)
+            self.assertEqual(notice('terminal', 'terminal'), '')
+
+            log = tmp / 'log'
+            command('xdg-open', f'echo "open $1" >> {log}\n')
+            # No notification service: give up quietly and let a terminal tell them.
+            command('notify-send', f'echo try >> {log}\nexit 1\n')
+            notice('desktop', 'desktop')
+            self.assertEqual(log.read_text().splitlines(), ['try'] * 10)
+            log.unlink()
+            # It starts late, then the user presses the button.
+            command('notify-send', f'echo try >> {log}\n[ "$(wc -l < {log})" -ge 3 ] && echo guide\n')
+            notice('desktop', 'desktop')
+            self.assertEqual(log.read_text().splitlines()[:3], ['try'] * 3)
+            self.assertRegex(log.read_text(), r'open https://\S+/docs/upgrade-fedora45\.md\n$')
+            log.unlink()
+            notice('desktop', 'desktop')
+            self.assertFalse(log.exists())
+            self.assertEqual(notice('terminal', 'desktop'), '')
     def test_release_gives_desktops_fedoras_firewalld_defaults(self):
         # firewalld picks its desktop configuration from VARIANT_ID, which is
         # aurora here; in the public zone AirPlay receivers cannot reach us.
@@ -732,6 +774,18 @@ class SpecTests(unittest.TestCase):
                           '%{buildroot}/usr/lib/asahi-boot/u-boot-nodtb.bin\n', uboot, rel)
             self.assertIn('/usr/lib/aurora-boot/u-boot-nodtb.bin\n', uboot, rel)
 
+    def test_aura_requires_its_minimum_uboot(self):
+        # 2026.07-33 is the first e03891d1 build on Fedora 44 and 45; update-aura checks the same source.
+        aura = (ROOT / 'packages/aura/aura.spec').read_text()
+        self.assertIn('Requires: uboot-aurora >= 2026.07-33\n', aura)
+        self.assertIsNone(re.search(r'(?m)^Requires:.*\buboot-aurora(?! >=)', aura))
+        self.assertIn("'20261220091928', 'e03891d1dcb8'",
+                      (ROOT / 'packages/update-aura/bootchain.py').read_text())
+        for rel in ('packages/uboot-aurora/uboot-aurora.spec', 'packages/uboot-aurora/f45/uboot-aurora.spec'):
+            uboot = (ROOT / rel).read_text()
+            self.assertIn('\nVersion: 2026.07\n', uboot, rel)
+            self.assertGreaterEqual(int(re.search(r'(?m)^Release: (\d+)', uboot)[1]), 33, rel)
+
     def test_uboot_carries_the_source_key_update_aura_orders_by(self):
         # update-aura's uboot_source() reads -aurora-src.<UTC commit time>-g<commit> from the banner.
         for rel in ('packages/uboot-aurora/uboot-aurora.spec', 'packages/uboot-aurora/f45/uboot-aurora.spec'):
@@ -1232,7 +1286,7 @@ class SpecTests(unittest.TestCase):
         self.assertIn('%{_mandir}/man8/aurora-speaker-stack.8*', audio)
         self.assertIn('aurora-speaker-stack migrate --on-upgrade', audio)
         upgrade = (ROOT / 'packages/aurora-speaker-upgrade/aurora-speaker-upgrade.spec').read_text()
-        self.assertRegex(upgrade, r'(?m)^Requires: speakerguardd-v2$')
+        self.assertRegex(upgrade, r'(?m)^Requires: speakerguardd-v2 >= 1\.0\.0~alpha\.2-0\.90$')
         self.assertIn('%{_presetdir}/50-aurora-speaker-upgrade.preset', upgrade)
         preset = (ROOT / 'packages/aurora-speaker-upgrade/50-aurora-speaker-upgrade.preset').read_text()
         self.assertRegex(preset, r'(?m)^enable aurora-speaker-upgrade\.service$')
