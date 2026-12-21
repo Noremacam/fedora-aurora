@@ -7,6 +7,7 @@ import shlex
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -123,6 +124,58 @@ class SpecTests(unittest.TestCase):
         self.assertIn('%license breeze-COPYING-ICONS', files)
         self.assertIn('version 3 of the License, or (at your option) any later version', (d / 'breeze-COPYING-ICONS').read_text())
         self.assertIn('AuroraLogo-256.png %{buildroot}%{_datadir}/pixmaps/system-logo-white.png', text)
+    def test_release_replaces_fedora_asahi_remix_identity(self):
+        # fedora-asahi-remix-release-identity-* own /usr/lib/os-release and
+        # provide fedora-asahi-remix-release-identity, not Fedora's names, so
+        # the Fedora conflicts alone left rpm a file conflict on upgrade.
+        d = ROOT / 'packages' / 'aurora-release'
+        for spec in (d / 'aurora-release.spec', d / 'f45' / 'aurora-release.spec'):
+            with self.subTest(spec=str(spec.relative_to(ROOT))):
+                self.assertRegex(spec.read_text(), r'(?m)^Conflicts: fedora-asahi-remix-release-identity$')
+    def test_release_gives_desktops_fedoras_firewalld_defaults(self):
+        # firewalld picks its desktop configuration from VARIANT_ID, which is
+        # aurora here; in the public zone AirPlay receivers cannot reach us.
+        d = ROOT / 'packages' / 'aurora-release'
+        for spec in (d / 'aurora-release.spec', d / 'f45' / 'aurora-release.spec'):
+            with self.subTest(spec=str(spec.relative_to(ROOT))):
+                self.assertRegex(spec.read_text(), r'(?m)^%posttrans\n%\{_libexecdir\}/aurora-release/firewalld-desktop-defaults \|\| :$')
+        standard, workstation = 'firewalld-standard.conf', 'firewalld-workstation.conf'
+        cases = (  # default target, firewalld.conf before, after
+            ('graphical.target', standard, workstation),
+            ('graphical.target', None, workstation),
+            ('graphical.target', 'firewalld-server.conf', 'firewalld-server.conf'),
+            ('graphical.target', 'a local file', 'a local file'),
+            ('graphical.target', 'edited', standard),  # another zone set behind the link
+            ('multi-user.target', standard, standard))
+        for target, before, after in cases:
+            with self.subTest(target=target, before=before), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                etc, actions, rules, commands = (root / n for n in ('etc/firewalld', 'actions', 'rules.d', 'bin'))
+                for directory in (etc, actions, rules, commands):
+                    directory.mkdir(parents=True)
+                for name in (standard, workstation, 'firewalld-server.conf'):
+                    (etc / name).write_text('DefaultZone=drop\n' if before == 'edited' else 'DefaultZone=public\n')
+                prefix = 'org.fedoraproject.FirewallD1'
+                for path in (actions / f'{prefix}.desktop.policy.choice', actions / f'{prefix}.server.policy.choice',
+                             rules / f'{prefix}.desktop.rules.choice'):
+                    path.write_text('')
+                (actions / f'{prefix}.policy').symlink_to(f'{prefix}.server.policy.choice')
+                conf = etc / 'firewalld.conf'
+                if before == 'a local file':
+                    conf.write_text(before)
+                elif before:
+                    conf.symlink_to(standard if before == 'edited' else before)
+                (commands / 'systemctl').write_text(f'#!/bin/sh\n[ "$1" = get-default ] && echo {target}\n')
+                (commands / 'systemctl').chmod(0o755)
+                script = (d / 'firewalld-desktop-defaults').read_text()
+                for real, fake in (('/etc/firewalld', etc), ('/usr/share/polkit-1/actions', actions),
+                                   ('/usr/share/polkit-1/rules.d', rules)):
+                    script = script.replace(real, str(fake))
+                subprocess.run(['sh', '-c', script], check=True,
+                               env={**os.environ, 'PATH': f'{commands}:{os.environ["PATH"]}'})
+                self.assertEqual(os.readlink(conf) if conf.is_symlink() else conf.read_text(), after)
+                self.assertEqual(os.readlink(actions / f'{prefix}.policy') == f'{prefix}.desktop.policy.choice',
+                                 after == workstation)
     def test_release_presets_sshd_off_ahead_of_fedora_default(self):
         # Fedora's 90-default.preset enables sshd.service; the desktop
         # identities that turned it off are replaced by aurora-release.
@@ -292,7 +345,6 @@ class SpecTests(unittest.TestCase):
         self.assertEqual(dict(re.findall(r'(?m)^(Default\w+Sec)=(\S+)$', sys_conf)), {
             'DefaultTimeoutStopSec': '15s',
             'DefaultTimeoutAbortSec': '10s',
-            'DefaultDeviceTimeoutSec': '30s',
         })
         self.assertEqual(dict(re.findall(r'(?m)^(Default\w+Sec)=(\S+)$', user_conf)), {
             'DefaultTimeoutStopSec': '10s',
@@ -302,8 +354,17 @@ class SpecTests(unittest.TestCase):
         self.assertRegex(text, r'(?m)^Source\d+: 90-aurora-shutdown-timeouts\.conf$')
         self.assertRegex(text, r'(?m)^Source\d+: 90-aurora-user-shutdown-timeouts\.conf$')
         install = text.split('%install', 1)[1].split('%posttrans core', 1)[0]
-        self.assertIn('%{buildroot}%{_prefix}/lib/systemd/system.conf.d/90-aurora-shutdown-timeouts.conf', install)
-        self.assertIn('%{buildroot}%{_prefix}/lib/systemd/user.conf.d/90-aurora-shutdown-timeouts.conf', install)
+        sources = dict(re.findall(r'(?m)^Source(\d+): (\S+)$', text))
+        mappings = re.findall(
+            r'(?m)^install -Dm644 %\{SOURCE(\d+)\} %\{buildroot\}%\{_prefix\}'
+            r'/lib/systemd/(system|user)\.conf\.d/90-aurora-shutdown-timeouts\.conf$',
+            install,
+        )
+        self.assertCountEqual(
+            [(dest, sources[src]) for src, dest in mappings],
+            [('system', '90-aurora-shutdown-timeouts.conf'),
+             ('user', '90-aurora-user-shutdown-timeouts.conf')],
+        )
         core_files = text.split('%files core', 1)[1].split('%files selinux', 1)[0]
         self.assertIn('%{_prefix}/lib/systemd/system.conf.d/90-aurora-shutdown-timeouts.conf\n', core_files)
         self.assertIn('%{_prefix}/lib/systemd/user.conf.d/90-aurora-shutdown-timeouts.conf\n', core_files)
@@ -1228,6 +1289,44 @@ class SpecTests(unittest.TestCase):
         self.assertRegex(core, r'(?m)^Requires: aurora-repos$')
         build = (ROOT / 'scripts' / 'build-rpm').read_text()
         self.assertIn('[[ $package == aurora-release || $package == aurora-repos ]] && vendor=()', build)
+
+    def test_aurora_repos_hides_fedoras_builds_of_the_forks(self):
+        # GNOME Software lists upgrades through dnf5daemon without the aurora
+        # repository's priority (#994); excludes on Fedora's repositories hide
+        # Fedora's builds of the forks from every libdnf5 user.
+        d = ROOT / 'packages' / 'aurora-repos'
+        spec = (d / 'aurora-repos.spec').read_text()
+        self.assertRegex(spec, r'(?m)^Source106: aurora-forks\.repo$')
+        self.assertIn('install -Dm644 %{SOURCE106} %{buildroot}/usr/share/dnf5/repos.override.d/60-aurora-forks.repo', spec)
+        self.assertIn('\n/usr/share/dnf5/repos.override.d/60-aurora-forks.repo\n', spec.split('%files', 1)[1])
+        text = (d / 'aurora-forks.repo').read_text()
+        override = configparser.ConfigParser(interpolation=None)
+        override.read_string(text)
+        self.assertEqual(override.sections(), ['fedora', 'updates*'])
+        lists = [override[s]['excludepkgs'].split() for s in override.sections()]
+        self.assertEqual(lists[0], lists[1])
+        names = lists[0]
+        self.assertEqual(names, sorted(set(names)))
+        self.assertFalse([n for n in names if set(n) & set('*?[],')])
+        for fork in ['NetworkManager', 'gnome-control-center', 'gnome-settings-daemon', 'libavcodec-free', 'abrt']:
+            self.assertIn(fork, names)
+        # Aurora's own packages and renamed forks never collide with Fedora's names.
+        self.assertFalse([n for n in names if n.startswith(('aurora-', 'kernel', 'mesa'))])
+        # The aurora repository itself is never excluded.
+        self.assertNotIn('[aurora', text)
+        # The file is what the generator writes from its own names.
+        script = ROOT / 'scripts' / 'check-fork-excludes'
+        with tempfile.TemporaryDirectory() as tmp:
+            listing = Path(tmp) / 'names'
+            listing.write_text('\n'.join(names) + '\n')
+            out = Path(tmp) / 'forks.repo'
+            subprocess.run([sys.executable, '-I', str(script), 'write', str(out), str(listing)], check=True)
+            self.assertEqual(out.read_text(), text)
+        for workflow in ['publish.yml', 'publish-edge.yml']:
+            self.assertIn('scripts/check-fork-excludes check packages/aurora-repos/aurora-forks.repo',
+                          (ROOT / '.github' / 'workflows' / workflow).read_text())
+        self.assertIn('bash /src/scripts/test-fork-excludes /src/packages/aurora-repos',
+                      (ROOT / '.github' / 'workflows' / 'checks.yml').read_text())
     def test_splash_keeps_the_bootloader_logo_in_place(self):
         # aura draws its 128 or 256 px logo at ((w - size) / 2, (h - size) / 2) on
         # black; the splash draws the same images the same way, in device pixels.
@@ -2117,6 +2216,8 @@ class SpecTests(unittest.TestCase):
         for path in ('%{_bindir}/aurora-diag', '%{_bindir}/aurora-panic-log', '%{_datadir}/aurora-diag'):
             self.assertIn(path, files)
         self.assertRegex(text, r'(?m)^Requires: python3$')
+        self.assertRegex(text, r'(?m)^Recommends: wayland-utils$')
+        self.assertNotRegex(text, r'(?m)^Requires:.*\bwayland-utils\b')
         for spec in (ROOT / 'packages').glob('*/*.spec'):
             if spec.parent.name != 'aurora-diag':
                 self.assertNotRegex(spec.read_text(), r'(?m)^(Requires|Recommends|Supplements)(\(\w+\))?:.*\baurora-diag\b', spec.name)
