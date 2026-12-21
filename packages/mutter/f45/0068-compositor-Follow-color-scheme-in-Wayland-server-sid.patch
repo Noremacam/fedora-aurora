@@ -134,7 +134,7 @@ index d9b4843..4ce2c8e 100644
  
    for (i = 0; i < (int) self->buttons->len; i++)
      update_button (g_ptr_array_index (self->buttons, i));
-@@ -594,7 +623,19 @@ on_title_changed (MetaWindowDecoration *self)
+@@ -594,7 +623,24 @@ on_title_changed (MetaWindowDecoration *self)
  static void
  on_focus_changed (MetaWindowDecoration *self)
  {
@@ -145,7 +145,12 @@ index d9b4843..4ce2c8e 100644
 +static void
 +on_color_scheme_changed (MetaWindowDecoration *self)
 +{
-+  gboolean dark = is_dark_color_scheme (self->interface_settings);
++  gboolean dark;
++
++  if (!self->window)
++    return;
++
++  dark = is_dark_color_scheme (self->interface_settings);
 +
 +  if (self->dark == dark)
 +    return;
@@ -155,7 +160,7 @@ index d9b4843..4ce2c8e 100644
  }
  
  MetaWindowDecoration *
-@@ -896,6 +937,7 @@ meta_window_decoration_dispose (GObject *object)
+@@ -896,6 +942,7 @@ meta_window_decoration_dispose (GObject *object)
        self->window = NULL;
      }
  
@@ -185,7 +190,7 @@ index d9b4843..4ce2c8e 100644
  
    /* The window can be freed before its actor is destroyed. */
    g_object_add_weak_pointer (G_OBJECT (window), (gpointer *) &self->window);
-@@ -978,6 +1022,9 @@ meta_window_decoration_new (MetaWindow *window)
+@@ -978,6 +1027,9 @@ meta_window_decoration_new (MetaWindow *window)
    g_signal_connect_object (window, "notify::appears-focused",
                             G_CALLBACK (on_focus_changed), self,
                             G_CONNECT_SWAPPED);
