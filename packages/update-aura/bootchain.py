@@ -1042,7 +1042,13 @@ class Update:
                 matches = [v for v, p in images.items() if not v.startswith('0-rescue-')
                            and p.is_file() and p.read_bytes() == image.read_bytes()]
                 if not matches:
-                    raise Refused(f'rescue kernel {version} has no provable DTB source')
+                    # dracut makes the rescue copy once and never refreshes it,
+                    # so its source kernel is soon removed. It has no tree to
+                    # match custom DTBs against, but the generation check below
+                    # still guards it (generation 1 without a dtb-abi marker).
+                    print(f'update-aura: rescue kernel {version} matches no installed kernel; '
+                          'checking it by DT ABI generation only', file=sys.stderr)
+                    continue
                 own = self.tree(self.dtb_dir(matches[0]))
             trees[version] = own
         generation = generations[selected]
@@ -1962,6 +1968,9 @@ class Update:
         if hold:
             raise Refused(hold)
         self.verify_stage2(payload, details['dtb_offset'])
+        # The mirror may have gone or gone stale, or a live pin may have lost
+        # its diag/os_identity, since this candidate was first armed.
+        self.verify_sep_identity_mirror(target)
         older = [version for version in self.kernel_images()
                  if self.generation(version) < details['generation']]
         if older:
@@ -2164,6 +2173,22 @@ class Update:
             return ('unavailable', None)
         return ('none', None)
 
+    def sep_live_identity_pinned(self):
+        """True if the running kernel's command line sets apple_sep.os_uuid_*.
+
+        Covers the case sep_diag_source() cannot see: a live explicit pin with
+        no *.sep/diag/os_identity (older kernel, SEP driver not loaded). An
+        unreadable /proc/cmdline counts as pinned so the guard fails closed.
+        """
+        cmdline = self.path('/proc/cmdline')
+        try:
+            text = cmdline.read_bytes().decode('ascii', errors='surrogateescape')
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+        return sep_saved_cmdline_has_identity(text)
+
     def sep_saved_identity_configured(self):
         """True if saved /etc/kernel/cmdline or modprobe config sets apple_sep.os_uuid_*."""
         cmdline = self.path('/etc/kernel/cmdline')
@@ -2213,6 +2238,16 @@ class Update:
         """
         src = self.sep_diag_source()
         if src is None:
+            if not self.env.get('AURORA_DEVICE_TREE_ESP') and self.sep_live_identity_pinned():
+                raise Refused(
+                    'the kernel command line pins apple_sep.os_uuid_hi/lo, but the running '
+                    'kernel has no SEP diag/os_identity (an older kernel, or the SEP driver '
+                    'is not loaded), so aurora/sep-os-identity on the Stage 1 ESP cannot be '
+                    'verified; a Stage 2 armed without it makes the Secure Enclave refuse '
+                    'the stored Touch ID enrolment. Boot a kernel with the SEP driver loaded '
+                    'and run the update again (it refreshes the mirror by '
+                    'aurora-sep-identity-mirror and checks it). Do not re-enrol Touch ID'
+                )
             return
         esp = self.sep_esp_root(target)
         mirror = esp / SEP_IDENTITY_FILE if esp is not None else None

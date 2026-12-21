@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 84%{?dist}
+Release: 88%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -90,6 +90,7 @@ Source163: 90-aurora-shutdown-timeouts.conf
 Source164: 90-aurora-user-shutdown-timeouts.conf
 Source165: 63-aurora-wake-usb-hid.rules
 Source166: 90-aurora-egpu-initrd.conf
+Source167: 04-iscsi
 
 %description
 Aurora Apple Silicon hardware stack.
@@ -123,6 +124,10 @@ Requires: aurora-wifi-firmware
 # use VA-API decode in hardware (images install it; this brings it to Macs
 # that update with dnf).
 Requires: avd-fw libva-v4l2-request-avd
+# Dragon Player looks for FFmpeg's decoder named "h264". The VA driver and
+# libopenh264 alone cannot provide it. Cover upgrades with weak dependencies
+# disabled and allow an existing full FFmpeg installation.
+Requires: ((libavcodec-freeworld or ffmpeg-libs) if dragon)
 # Rusticl OpenCL for the Apple GPU (images install it; this brings it to
 # Macs that update with dnf, which otherwise keep running without an ICD).
 Requires: mesa-aurora-libOpenCL
@@ -262,6 +267,7 @@ install -Dm755 %{SOURCE107} %{buildroot}%{_prefix}/lib/dracut/modules.d/91aurora
 install -Dm755 %{SOURCE119} %{buildroot}%{_prefix}/lib/dracut/modules.d/91aurora-early-kms/aurora-early-kms-wait.sh
 install -Dpm0644 %{SOURCE114} %{buildroot}%{_prefix}/lib/dracut/dracut.conf.d/90-aurora-ane.conf
 install -Dpm0644 %{SOURCE166} %{buildroot}%{_prefix}/lib/dracut/dracut.conf.d/90-aurora-egpu-initrd.conf
+install -Dpm0755 %{SOURCE167} %{buildroot}%{_sysconfdir}/NetworkManager/dispatcher.d/04-iscsi
 install -Dm755 %{SOURCE108} %{buildroot}%{_libexecdir}/aurora/aurora-grub-console
 install -Dm755 %{SOURCE117} %{buildroot}%{_libexecdir}/aurora/aurora-grub-uuid
 install -Dm644 %{SOURCE112} %{buildroot}%{_prefix}/lib/tuned/profiles/aurora-performance/tuned.conf
@@ -308,7 +314,7 @@ ln -s ../aurora-power-defaults.service %{buildroot}%{_unitdir}/sysinit.target.wa
 install -Dm644 %{SOURCE118} %{buildroot}%{_prefix}/lib/systemd/system.conf.d/90-aurora-reboot-watchdog.conf
 install -Dm644 %{SOURCE161} %{buildroot}%{_prefix}/lib/systemd/system.conf.d/90-aurora-mount-ratelimit.conf
 install -Dm644 %{SOURCE163} %{buildroot}%{_prefix}/lib/systemd/system.conf.d/90-aurora-shutdown-timeouts.conf
-install -Dm644 %{SOURCE162} %{buildroot}%{_prefix}/lib/systemd/user.conf.d/90-aurora-shutdown-timeouts.conf
+install -Dm644 %{SOURCE164} %{buildroot}%{_prefix}/lib/systemd/user.conf.d/90-aurora-shutdown-timeouts.conf
 install -Dm644 %{SOURCE137} %{buildroot}%{_prefix}/lib/systemd/user/app.slice.d/50-aurora-oomd.conf
 install -Dm644 %{SOURCE138} %{buildroot}%{_unitdir}/user.slice.d/50-aurora-session-protect.conf
 install -Dm644 %{SOURCE138} %{buildroot}%{_unitdir}/user-.slice.d/50-aurora-session-protect.conf
@@ -434,6 +440,7 @@ fi
 %{_prefix}/lib/dracut/modules.d/91aurora-early-kms/
 %{_prefix}/lib/dracut/dracut.conf.d/90-aurora-ane.conf
 %{_prefix}/lib/dracut/dracut.conf.d/90-aurora-egpu-initrd.conf
+%config(noreplace) %{_sysconfdir}/NetworkManager/dispatcher.d/04-iscsi
 %{_libexecdir}/aurora/aurora-grub-console
 %{_libexecdir}/aurora/aurora-grub-uuid
 %{_libexecdir}/aurora/aurora-ppd-config
@@ -484,6 +491,28 @@ fi
 %{_unitdir}/user@.service.d/60-aurora-gdm-monitors-sync.conf
 
 %changelog
+* Mon Dec 21 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 44-88
+- Require a native H.264 decoder on Dragon Player installations (#486).
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-87
+- Keep the distribution default for device waits during startup. Preserve
+  the system service stop and abort timeouts.
+- Install the user service timeout configuration from Source164. Source162
+  contains the DDC udev rules.
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-86
+- aurora-wifi-regdom.service: LogLevelMax=notice and SyslogLevel=warning.
+  Its timer runs it every minute, and each run logged three info lines from
+  the service manager (about 4300 a day); the helper's diagnostics are now
+  logged as warnings and kept.
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-85
+- Replace iscsi-initiator-utils' NetworkManager dispatcher script 04-iscsi
+  with one that reloads iscsi.service only while it runs. Its unconditional
+  reload queued a job for the inactive unit that waited for
+  network-online.target, and remote-fs.target, systemd-user-sessions and
+  the login screen waited for that job: about 5 s on every boot on Wi-Fi.
+
 * Sun Dec 20 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-84
 - Keep the PCIe eGPU DRM drivers (amdgpu, radeon, nouveau) and their AMD and
   NVIDIA firmware out of the initramfs (90-aurora-egpu-initrd.conf). The
